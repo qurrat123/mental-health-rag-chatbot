@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mental Health RAG Chat</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Segoe UI, Tahoma, sans-serif;
+      background: #f4f7fb;
+      color: #1f2937;
+    }
+    .app {
+      max-width: 900px;
+      margin: 0 auto;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 20px;
+    }
+    header {
+      background: #1d4ed8;
+      color: white;
+      padding: 18px 20px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+    }
+    header h1 { margin: 0 0 6px; font-size: 1.4rem; }
+    header p { margin: 0; opacity: 0.9; font-size: 0.95rem; }
+    .meta {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .meta label {
+      display: block;
+      font-size: 0.85rem;
+      margin-bottom: 6px;
+      color: #4b5563;
+    }
+    .meta input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      font-size: 0.95rem;
+    }
+    .chat-box {
+      flex: 1;
+      background: white;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 16px;
+      overflow-y: auto;
+      min-height: 420px;
+      margin-bottom: 16px;
+    }
+    .message {
+      max-width: 85%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      margin-bottom: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+    }
+    .message.user {
+      margin-left: auto;
+      background: #dbeafe;
+    }
+    .message.assistant {
+      background: #f3f4f6;
+    }
+    .message .tag {
+      display: inline-block;
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+      background: #e0e7ff;
+      color: #3730a3;
+    }
+    .composer {
+      display: flex;
+      gap: 10px;
+    }
+    .composer input {
+      flex: 1;
+      padding: 12px 14px;
+      border: 1px solid #d1d5db;
+      border-radius: 10px;
+      font-size: 1rem;
+    }
+    .composer button {
+      padding: 12px 18px;
+      border: none;
+      border-radius: 10px;
+      background: #1d4ed8;
+      color: white;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    .composer button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .status {
+      margin-top: 10px;
+      font-size: 0.9rem;
+      color: #6b7280;
+      min-height: 20px;
+    }
+    .empty {
+      color: #9ca3af;
+      text-align: center;
+      margin-top: 120px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Mental Health RAG Chat</h1>
+      <p>Query rewriter + orchestrator (0.8B) · evaluator (2B) · grounded answer (4B)</p>
+    </header>
+
+    <div class="meta">
+      <div>
+        <label for="userName">Your name</label>
+        <input id="userName" type="text" value="Qurra" />
+      </div>
+      <div>
+        <label for="conversationId">Conversation ID (optional)</label>
+        <input id="conversationId" type="number" placeholder="auto-created on first message" />
+      </div>
+    </div>
+
+    <div id="chatBox" class="chat-box">
+      <div class="empty">Ask something like: How can I manage stress?</div>
+    </div>
+
+    <div class="composer">
+      <input id="messageInput" type="text" placeholder="Type your message..." />
+      <button id="sendBtn">Send</button>
+    </div>
+    <div id="status" class="status"></div>
+  </div>
+
+  <script>
+    const chatBox = document.getElementById("chatBox");
+    const userNameInput = document.getElementById("userName");
+    const conversationIdInput = document.getElementById("conversationId");
+    const messageInput = document.getElementById("messageInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const statusEl = document.getElementById("status");
+
+    function addMessage(role, text, tagText) {
+      const empty = chatBox.querySelector(".empty");
+      if (empty) empty.remove();
+
+      const div = document.createElement("div");
+      div.className = `message ${role}`;
+
+      if (tagText) {
+        const tag = document.createElement("div");
+        tag.className = "tag";
+        tag.textContent = tagText;
+        div.appendChild(tag);
+      }
+
+      const content = document.createElement("div");
+      content.textContent = text;
+      div.appendChild(content);
+
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    async function sendMessage() {
+      const message = messageInput.value.trim();
+      const user_name = userNameInput.value.trim() || "Guest";
+
+      if (!message) return;
+
+      addMessage("user", message);
+      messageInput.value = "";
+      sendBtn.disabled = true;
+      statusEl.textContent = "Running RAG pipeline... this can take 30-60 seconds.";
+
+      const payload = { user_name, message };
+
+      const conversationId = conversationIdInput.value.trim();
+      if (conversationId) {
+        payload.conversation_id = Number(conversationId);
+      }
+
+      try {
+        const response = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.detail || "Request failed");
+        }
+
+        conversationIdInput.value = data.conversation_id;
+
+        const tag = data.requires_rag
+          ? "RAG grounded answer (4B + documents)"
+          : "Direct answer (4B)";
+
+        addMessage("assistant", data.assistant_response, tag);
+        statusEl.textContent = `Pipeline run #${data.pipeline_run_id} completed.`;
+      } catch (error) {
+        addMessage("assistant", `Error: ${error.message}`);
+        statusEl.textContent = "Request failed.";
+      } finally {
+        sendBtn.disabled = false;
+        messageInput.focus();
+      }
+    }
+
+    sendBtn.addEventListener("click", sendMessage);
+    messageInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") sendMessage();
+    });
+  </script>
+</body>
+</html>
